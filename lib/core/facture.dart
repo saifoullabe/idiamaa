@@ -66,12 +66,18 @@ class Facture {
     required List<Vente> ventes,
     required String nomFerme,
     required String villeFerme,
+    /// Ce qui reste dû sur chaque facture, versements déduits. Sans
+    /// cela, le relevé remis au client annonçait « Impayé » sur une
+    /// facture qu'il avait réglée à moitié, ou en totalité par
+    /// versements.
+    Map<String, int> resteDu = const {},
   }) async {
     final doc = pw.Document(theme: await Polices.theme());
     final total = ventes.fold<int>(0, (s, v) => s + v.montant);
-    final impaye = ventes
-        .where((v) => !v.paye)
-        .fold<int>(0, (s, v) => s + v.montant);
+    int reste(Vente v) =>
+        resteDu[v.id] ?? (v.paye ? 0 : v.montant);
+    final impaye = ventes.fold<int>(0, (s, v) => s + reste(v));
+    final verse = total - impaye;
     final alveoles = ventes.fold<int>(0, (s, v) => s + v.nbAlveoles);
 
     doc.addPage(
@@ -113,7 +119,13 @@ class Facture {
                   _td('${v.nbAlveoles}', droite: true),
                   _td(nb(v.prixAlveole), droite: true),
                   _td(nb(v.montant), droite: true, gras: true),
-                  _td(v.paye ? 'Payé' : 'Impayé', droite: true),
+                  _td(
+                      reste(v) <= 0
+                          ? 'Réglé'
+                          : (reste(v) < v.montant
+                              ? 'Reste ${nb(reste(v))}'
+                              : 'Impayé'),
+                      droite: true),
                 ]),
             ],
           ),
@@ -129,9 +141,14 @@ class Facture {
               _ligneTotal('Alvéoles achetées',
                   '${nb(alveoles)}  (${nb(alveoles * 30)} œufs)'),
               _ligneTotal('Total facturé', '${nb(total)} GNF', gras: true),
+              if (verse > 0)
+                _ligneTotal('Déjà versé', '${nb(verse)} GNF'),
               if (impaye > 0)
                 _ligneTotal('Reste à payer', '${nb(impaye)} GNF',
                     gras: true, alerte: true),
+              if (impaye <= 0)
+                _ligneTotal('Reste à payer', 'rien, tout est réglé',
+                    gras: true),
             ]),
           ),
           pw.SizedBox(height: 26),

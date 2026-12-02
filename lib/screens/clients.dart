@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/constantes.dart';
 import '../core/facture.dart';
 import '../core/format.dart';
 import '../core/theme.dart';
@@ -48,6 +49,16 @@ class _EcranClientsState extends State<EcranClients> {
     final impaye =
         ventes.where((v) => !v.paye).fold<int>(0, (s, v) => s + v.montant);
     final alveoles = ventes.fold<int>(0, (s, v) => s + v.nbAlveoles);
+    // Le carnet déduit les versements partiels, que la somme des
+    // factures impayées ignorait : un client ayant versé la moitié
+    // apparaissait devoir la totalité.
+    final lignesVues =
+        etat.carnet.where((l) => visibles.contains(l.clientId)).toList();
+    final duCarnet = lignesVues.fold<int>(0, (s, l) => s + l.reste);
+    // Le carnet muet alors que des factures sont ouvertes : il n'est
+    // pas encore en service. On ne dit surtout pas « tout est payé ».
+    final carnetMuet = etat.carnet.isEmpty &&
+        ventes.any((v) => !v.paye);
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -73,11 +84,17 @@ class _EcranClientsState extends State<EcranClients> {
                   icone: Icons.egg_outlined),
               CarteChiffre(
                   libelle: 'Reste à encaisser',
-                  valeur: gnfCourt(impaye),
-                  complement: impaye == 0
-                      ? 'tout est payé'
-                      : '${ventes.where((v) => !v.paye).length} facture(s)',
-                  couleur: impaye == 0 ? Palette.gris : Palette.rouge,
+                  valeur: carnetMuet ? '—' : gnfCourt(duCarnet),
+                  complement: carnetMuet
+                      ? 'carnet pas encore en service'
+                      : (duCarnet == 0
+                          ? 'tout est payé'
+                          : (lignesVues.where((l) => l.reste > 0).length == 1
+                              ? 'un client'
+                              : '${lignesVues.where((l) => l.reste > 0).length} clients')),
+                  couleur: carnetMuet
+                      ? Palette.orFonce
+                      : (duCarnet == 0 ? Palette.gris : Palette.rouge),
                   icone: Icons.hourglass_bottom_rounded),
               CarteChiffre(
                   libelle: 'Revendeurs',
@@ -87,6 +104,11 @@ class _EcranClientsState extends State<EcranClients> {
                   icone: Icons.storefront_outlined),
             ], largeurMin: 150),
             const SizedBox(height: 18),
+            if (_aLivrer(etat).isNotEmpty) ...[
+              TitreSection('Commandes à livrer', emoji: '📋'),
+              _blocCommandes(context, etat),
+              const SizedBox(height: 18),
+            ],
             if (clients.isEmpty)
               Bloc(
                   enfant: Vide(
@@ -109,6 +131,346 @@ class _EcranClientsState extends State<EcranClients> {
               label: const Text('Nouveau client'),
             ),
     );
+  }
+
+  /// Les commandes qui attendent d'être livrées.
+  ///
+  /// Une commande ne compte NULLE PART tant qu'elle attend : ni dans
+  /// les recettes, ni dans le stock. C'est à la livraison qu'elle
+  /// devient une facture — et c'est pour cela qu'on la montre ici, en
+  /// haut : sinon elle s'oublie.
+  /// Les commandes à livrer de la ferme regardée. Sans ce filtre, le
+  /// bloc mélangeait les fermes chez l'administrateur, et comparait
+  /// des promesses de l'une au stock de l'autre.
+  List<Commande> _aLivrer(Etat etat) => etat.commandes
+      .where((c) => c.attend && (_ferme == null || c.fermeId == _ferme))
+      .toList();
+
+  Widget _blocCommandes(BuildContext context, Etat etat) {
+    final liste = [..._aLivrer(etat)];
+    // Les plus pressées d'abord : celles dont le jour est passé.
+    liste.sort((a, b) => (a.dateLivraison ?? DateTime(2100))
+        .compareTo(b.dateLivraison ?? DateTime(2100)));
+    final promises = liste.fold<int>(0, (s, c) => s + c.nbAlveoles);
+    final enStock = etat.stock.reste;
+
+    return Bloc(
+      enfant: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        // Promis contre disponible : sans ce rapprochement, on vend
+        // deux fois les mêmes œufs.
+        Row(children: [
+          Expanded(
+            child: Text(
+                '${nb(promises)} alvéoles promises · ${nb(enStock)} en stock',
+                style: const TextStyle(
+                    fontSize: 13.5, fontWeight: FontWeight.w700)),
+          ),
+          if (promises > enStock)
+            const Icon(Icons.warning_amber_rounded,
+                size: 18, color: Palette.orFonce),
+        ]),
+        if (promises > enStock)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+                'Il manque ${nb(promises - enStock)} alvéoles pour honorer '
+                'toutes les commandes.',
+                style: Theme.of(context)
+                    .textTheme
+                    .bodySmall
+                    ?.copyWith(color: Palette.orFonce)),
+          ),
+        const Divider(height: 20),
+        for (var i = 0; i < liste.length; i++) ...[
+          if (i > 0) const Divider(height: 18),
+          _ligneCommande(context, etat, liste[i]),
+        ],
+      ]),
+    );
+  }
+
+  Widget _ligneCommande(BuildContext context, Etat etat, Commande c) {
+    final retard = c.enRetard(aujourdhui());
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(etat.nomClient(c.clientId),
+                  style: const TextStyle(
+                      fontSize: 14, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 2),
+              Text(
+                  '${nb(c.nbAlveoles)} alvéoles · ${gnf(c.montant)}'
+                  '${c.dateLivraison != null ? ' · pour le ${jour(c.dateLivraison)}' : ''}',
+                  style: Theme.of(context).textTheme.bodySmall),
+              if (retard)
+                Text('En retard',
+                    style: Theme.of(context)
+                        .textTheme
+                        .bodySmall
+                        ?.copyWith(
+                            color: Palette.rouge,
+                            fontWeight: FontWeight.w700)),
+            ],
+          ),
+        ),
+        if (c.statut == 'prete')
+          const Padding(
+            padding: EdgeInsets.only(right: 4),
+            child: Icon(Icons.inventory_2_rounded,
+                size: 17, color: Palette.vert),
+          ),
+      ]),
+      const SizedBox(height: 6),
+      Wrap(spacing: 4, children: [
+        if (c.statut == 'attente')
+          TextButton(
+            style: _petit(Palette.vertMoyen),
+            onPressed: () => _agirCommande(context, etat, c,
+                () => Api.majCommande(c.id, {'statut': 'prete'}),
+                'Commande prête'),
+            child: const Text('Prête'),
+          ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              textStyle: const TextStyle(fontSize: 12.5)),
+          onPressed: () => _livrer(context, etat, c),
+          child: const Text('Livrer'),
+        ),
+        TextButton(
+          style: _petit(Palette.rouge),
+          onPressed: () => _agirCommande(context, etat, c,
+              () => Api.majCommande(c.id, {'statut': 'annulee'}),
+              'Commande annulée'),
+          child: const Text('Annuler'),
+        ),
+      ]),
+    ]);
+  }
+
+  ButtonStyle _petit(Color c) => TextButton.styleFrom(
+      foregroundColor: c,
+      visualDensity: VisualDensity.compact,
+      textStyle: const TextStyle(fontSize: 12.5));
+
+  Future<void> _agirCommande(BuildContext context, Etat etat, Commande c,
+      Future<void> Function() quoi, String dit) async {
+    final erreur = await etat.agir(quoi);
+    if (!context.mounted) return;
+    message(context, erreur ?? dit, erreur: erreur != null);
+  }
+
+  /// Livrer : la facture, la recette et la sortie de stock partent
+  /// ensemble. On demande seulement si le client paie tout de suite —
+  /// sinon la somme s'inscrit à son carnet.
+  Future<void> _livrer(
+      BuildContext context, Etat etat, Commande c) async {
+    final paye = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text('Livrer ${nb(c.nbAlveoles)} alvéoles'),
+        content: Text(
+            '${etat.nomClient(c.clientId)} · ${gnf(c.montant)}.\n\n'
+            'La facture et la recette seront créées, et le stock '
+            'diminuera d’autant. Le client paie-t-il maintenant ?'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(d),
+              child: const Text('Annuler')),
+          TextButton(
+              onPressed: () => Navigator.pop(d, false),
+              child: const Text('À crédit')),
+          FilledButton(
+              onPressed: () => Navigator.pop(d, true),
+              child: const Text('Payé')),
+        ],
+      ),
+    );
+    if (paye == null) return;
+    String? ref;
+    final erreur = await etat.agir(() async {
+      ref = await Api.livrerCommande(c.id, paye: paye);
+    });
+    if (!context.mounted) return;
+    message(
+        context,
+        erreur ??
+            'Livrée — facture ${ref ?? ''}'
+                '${paye ? '' : ', inscrite au carnet'}',
+        erreur: erreur != null);
+  }
+
+  /// Une somme apportée par le client, sur une facture ou sur son
+  /// ardoise. Jamais refusée : le gérant a l'argent dans la main.
+  Future<void> _versement(
+      BuildContext context, Etat etat, Client c) async {
+    final champ = TextEditingController();
+    var moyen = moyensPaiement.first;
+    final ligne = etat.carnet.cast<LigneCarnet?>().firstWhere(
+        (l) => l?.clientId == c.id,
+        orElse: () => null);
+    final du = ligne?.reste ?? 0;
+    final montant = await showDialog<int>(
+      context: context,
+      builder: (d) => StatefulBuilder(
+        builder: (d2, redessiner) => AlertDialog(
+          title: Text('Versement — ${c.nom}'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(
+                du > 0
+                    ? '${c.nom} doit ${gnf(du)}.'
+                    : '${c.nom} n’a rien à payer pour l’instant. La somme '
+                        'sera comptée comme une avance.',
+                style: Theme.of(d2).textTheme.bodySmall),
+            const SizedBox(height: 14),
+            TextField(
+              controller: champ,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                  labelText: 'Montant reçu (GNF)', isDense: true),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: moyen,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                  labelText: 'Moyen', isDense: true),
+              items: [
+                for (final m in moyensPaiement)
+                  DropdownMenuItem(value: m, child: Text(libelleMoyen(m))),
+              ],
+              onChanged: (v) => redessiner(() => moyen = v ?? moyen),
+            ),
+          ]),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(d2),
+                child: const Text('Annuler')),
+            if (du > 0)
+              TextButton(
+                  onPressed: () => Navigator.pop(d2, du),
+                  child: const Text('Tout solder')),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.pop(d2, int.tryParse(champ.text.trim()) ?? 0),
+              child: const Text('Enregistrer'),
+            ),
+          ],
+        ),
+      ),
+    );
+    champ.dispose();
+    if (montant == null) return;
+    if (montant <= 0) {
+      if (!context.mounted) return;
+      message(context, 'Indiquez le montant reçu.', erreur: true);
+      return;
+    }
+    // La base répartit la somme sur les factures ouvertes, la plus
+    // ancienne d'abord : un versement qui ne se rattache à rien
+    // devenait une avance qui effaçait la facture suivante.
+    final erreur =
+        await etat.agir(() => Api.verser(c.id, montant, moyen: moyen));
+    if (!context.mounted) return;
+    message(
+        context,
+        erreur ??
+            (montant >= du && du > 0
+                ? 'Versement enregistré — ardoise soldée'
+                : 'Versement de ${gnf(montant)} enregistré'),
+        erreur: erreur != null);
+  }
+
+  /// Une commande : ce que le client veut, et pour quand.
+  Future<void> _commander(
+      BuildContext context, Etat etat, Client c) async {
+    final champ = TextEditingController();
+    final prix = TextEditingController(
+        text: '${etat.ferme(c.fermeId)?.prixAlveole ?? prixAlveoleDefaut}');
+    var quand = aujourdhui().add(const Duration(days: 1));
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => StatefulBuilder(
+        builder: (d2, redessiner) => AlertDialog(
+          title: Text('Commande — ${c.nom}'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(
+              controller: champ,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                  labelText: 'Nombre d’alvéoles', isDense: true),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: prix,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                  labelText: 'Prix convenu de l’alvéole (GNF)',
+                  isDense: true),
+            ),
+            const SizedBox(height: 12),
+            InkWell(
+              onTap: () async {
+                final j = await showDatePicker(
+                  context: d2,
+                  initialDate: quand,
+                  firstDate: aujourdhui(),
+                  lastDate: aujourdhui().add(const Duration(days: 365)),
+                  locale: const Locale('fr', 'FR'),
+                );
+                if (j != null) redessiner(() => quand = j);
+              },
+              child: InputDecorator(
+                decoration: const InputDecoration(
+                    labelText: 'À livrer le', isDense: true),
+                child: Text(jourLong(quand)),
+              ),
+            ),
+          ]),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(d2),
+                child: const Text('Annuler')),
+            FilledButton(
+                onPressed: () => Navigator.pop(d2, true),
+                child: const Text('Enregistrer')),
+          ],
+        ),
+      ),
+    );
+    final nbAlv = int.tryParse(champ.text.trim()) ?? 0;
+    final prixAlv = int.tryParse(prix.text.trim()) ?? 0;
+    champ.dispose();
+    prix.dispose();
+    if (ok != true) return;
+    if (nbAlv <= 0 || prixAlv <= 0) {
+      if (!context.mounted) return;
+      message(context, 'Indiquez les alvéoles et le prix convenu.',
+          erreur: true);
+      return;
+    }
+    final erreur = await etat.agir(() => Api.enregistrerCommande({
+          'ferme_id': c.fermeId,
+          'client_id': c.id,
+          'auteur_id': etat.moi!.id,
+          'role_auteur': etat.role,
+          'date': iso(aujourdhui()),
+          'date_livraison': iso(quand),
+          'nb_alveoles': nbAlv,
+          'prix_alveole': prixAlv,
+          'statut': 'attente',
+        }));
+    if (!context.mounted) return;
+    message(
+        context,
+        erreur ??
+            '${nb(nbAlv)} alvéoles commandées pour le ${jour(quand)}',
+        erreur: erreur != null);
   }
 
   Widget _filtres(BuildContext context, Etat etat) => Bloc(
@@ -170,8 +532,23 @@ class _EcranClientsState extends State<EcranClients> {
       ..sort((a, b) =>
           (b.date ?? DateTime(2000)).compareTo(a.date ?? DateTime(2000)));
     final total = achats.fold<int>(0, (s, v) => s + v.montant);
-    final impaye =
-        achats.where((v) => !v.paye).fold<int>(0, (s, v) => s + v.montant);
+    // Le reste dû, versements déduits, facture par facture : la somme
+    // des factures « non payées » ignorait les versements partiels et
+    // restait rouge après qu'un client avait réglé.
+    final du = achats.fold<int>(0, (s, v) => s + etat.resteDu(v));
+    // Ce que le client a versé au-delà de ses factures. C'est le seul
+    // signe qu'une facture a pu être réglée deux fois, et il n'était
+    // affiché nulle part.
+    final avance = etat.carnet
+        .cast<LigneCarnet?>()
+        .firstWhere((l) => l?.clientId == c.id, orElse: () => null)
+        ?.avance ??
+        0;
+    final sesVersements = etat.versements
+        .where((w) => w.clientId == c.id)
+        .toList()
+      ..sort((a, b) => (b.date ?? DateTime(2000))
+          .compareTo(a.date ?? DateTime(2000)));
     final alveoles = achats.fold<int>(0, (s, v) => s + v.nbAlveoles);
     final ouvert = _ouverts.contains(c.id);
     final dernier = achats.isEmpty ? null : achats.first.date;
@@ -215,12 +592,15 @@ class _EcranClientsState extends State<EcranClients> {
             Icon(ouvert ? Icons.expand_less_rounded : Icons.expand_more_rounded,
                 color: Theme.of(context).hintColor),
           ]),
-          if (impaye > 0 || !c.actif || dernier != null) ...[
+          if (du > 0 || !c.actif || dernier != null) ...[
             const SizedBox(height: 10),
             Wrap(spacing: 7, runSpacing: 7, children: [
-              if (impaye > 0)
-                Etiquette('${gnfCourt(impaye)} impayés',
+              if (du > 0)
+                Etiquette('${gnfCourt(du)} à encaisser',
                     couleur: Palette.rouge, icone: Icons.warning_amber_rounded),
+              if (avance > 0)
+                Etiquette('${gnfCourt(avance)} d’avance',
+                    couleur: Palette.bleu, icone: Icons.savings_outlined),
               if (!c.actif)
                 const Etiquette('Fiche fermée',
                     couleur: Palette.gris, icone: Icons.archive_outlined),
@@ -241,6 +621,10 @@ class _EcranClientsState extends State<EcranClients> {
                   icone: Icons.phone_outlined),
             if (c.note.isNotEmpty)
               LigneInfo('Note', c.note, icone: Icons.sticky_note_2_outlined),
+            if (sesVersements.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              _versementsRecus(context, etat, sesVersements),
+            ],
             const SizedBox(height: 6),
             if (achats.isEmpty)
               const Vide('Aucun achat enregistré pour ce revendeur',
@@ -281,8 +665,20 @@ class _EcranClientsState extends State<EcranClients> {
                         letterSpacing: 0.3)),
               ),
               const SizedBox(width: 8),
-              Etiquette(v.paye ? 'Payé' : 'À encaisser',
-                  couleur: v.paye ? Palette.vert : Palette.rouge),
+              // Ce qui reste VRAIMENT dû, versements déduits. L'ancienne
+              // étiquette lisait `paye` : elle restait rouge après un
+              // versement qui avait pourtant soldé la facture, et le
+              // gérant cochait « payé » pour la faire taire.
+              Builder(builder: (_) {
+                final reste = etat.resteDu(v);
+                return Etiquette(
+                    reste <= 0
+                        ? 'Réglée'
+                        : (reste < v.montant
+                            ? '${gnfCourt(reste)} à encaisser'
+                            : 'À encaisser'),
+                    couleur: reste <= 0 ? Palette.vert : Palette.rouge);
+              }),
             ]),
             const SizedBox(height: 5),
             Text(
@@ -325,12 +721,11 @@ class _EcranClientsState extends State<EcranClients> {
                 padding: EdgeInsets.zero,
                 onSelected: (choix) => _menuAchat(context, etat, v, choix),
                 itemBuilder: (_) => [
-                  PopupMenuItem(
-                    value: 'paiement',
-                    child: Text(v.paye
-                        ? 'Marquer comme impayé'
-                        : 'Marquer comme payé'),
-                  ),
+                  if (etat.resteDu(v) > 0)
+                    const PopupMenuItem(
+                      value: 'paiement',
+                      child: Text('Encaisser cette facture'),
+                    ),
                   const PopupMenuItem(
                     value: 'supprimer',
                     child: Text('Supprimer cet achat'),
@@ -343,6 +738,69 @@ class _EcranClientsState extends State<EcranClients> {
     );
   }
 
+  /// Les versements reçus de ce client, et de quoi en retirer un.
+  ///
+  /// Sans cette liste, une faute de frappe sur un montant était
+  /// définitive : le carnet restait faux et personne ne pouvait voir
+  /// pourquoi.
+  Widget _versementsRecus(
+      BuildContext context, Etat etat, List<Versement> liste) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const TitreSection('Versements reçus'),
+      for (final w in liste.take(12))
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Row(children: [
+            Expanded(
+              child: Text(
+                  '${jourMois(w.date)} · ${gnf(w.montant)} · '
+                  '${libelleMoyen(w.moyen)}'
+                  '${w.venteId == null ? ' · avance' : ''}',
+                  style: Theme.of(context).textTheme.bodySmall),
+            ),
+            if (!etat.estFermier)
+              InkWell(
+                onTap: () => _retirerVersement(context, etat, w),
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: Icon(Icons.close_rounded,
+                      size: 16, color: Theme.of(context).hintColor),
+                ),
+              ),
+          ]),
+        ),
+      if (liste.length > 12)
+        Text('… et ${liste.length - 12} de plus',
+            style: Theme.of(context).textTheme.bodySmall),
+    ]);
+  }
+
+  Future<void> _retirerVersement(
+      BuildContext context, Etat etat, Versement w) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Retirer ce versement ?'),
+        content: Text(
+            '${gnf(w.montant)} reçus le ${jour(w.date)}. La dette du client '
+            'remontera d’autant. À ne faire que si le montant a été mal '
+            'saisi.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(d, false),
+              child: const Text('Annuler')),
+          FilledButton(
+              onPressed: () => Navigator.pop(d, true),
+              child: const Text('Retirer')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final erreur = await etat.agir(() => Api.supprimerVersement(w.id));
+    if (!context.mounted) return;
+    message(context, erreur ?? 'Versement retiré', erreur: erreur != null);
+  }
+
   Widget _actions(
       BuildContext context, Etat etat, Client c, List<Vente> achats) {
     return Wrap(spacing: 8, runSpacing: 8, children: [
@@ -351,6 +809,18 @@ class _EcranClientsState extends State<EcranClients> {
           onPressed: () => formulaireVente(context, client: c),
           icon: const Icon(Icons.add_shopping_cart_rounded, size: 18),
           label: const Text('Nouvel achat'),
+        ),
+      if (!etat.estFermier)
+        OutlinedButton.icon(
+          onPressed: () => _versement(context, etat, c),
+          icon: const Icon(Icons.payments_outlined, size: 18),
+          label: const Text('Versement'),
+        ),
+      if (!etat.estFermier)
+        OutlinedButton.icon(
+          onPressed: () => _commander(context, etat, c),
+          icon: const Icon(Icons.assignment_outlined, size: 18),
+          label: const Text('Commander'),
         ),
       if (achats.isNotEmpty)
         OutlinedButton.icon(
@@ -408,6 +878,9 @@ class _EcranClientsState extends State<EcranClients> {
         ventes: achats,
         nomFerme: f?.nom ?? 'IDIAMA Agro',
         villeFerme: f?.ville ?? '',
+        // Le relevé est remis au client : il doit dire ce qui reste
+        // dû après ses versements, pas l'état d'une case.
+        resteDu: {for (final v in achats) v.id: etat.resteDu(v)},
       );
     } catch (e) {
       if (context.mounted) {
@@ -420,10 +893,14 @@ class _EcranClientsState extends State<EcranClients> {
   Future<void> _menuAchat(
       BuildContext context, Etat etat, Vente v, String choix) async {
     if (choix == 'paiement') {
-      final erreur =
-          await etat.agir(() => Api.majVente(v.id, {'paye': !v.paye}));
+      // Cela inscrit un versement du reste dû, rattaché à la facture :
+      // une seule vérité, et la trace de qui a encaissé quoi.
+      var recu = 0;
+      final erreur = await etat.agir(() async {
+        recu = await Api.encaisserFacture(v.id);
+      });
       if (!context.mounted) return;
-      message(context, erreur ?? (v.paye ? 'Marqué impayé' : 'Marqué payé'),
+      message(context, erreur ?? '${gnf(recu)} encaissés',
           erreur: erreur != null);
       return;
     }

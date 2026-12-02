@@ -54,6 +54,15 @@ class Etat extends ChangeNotifier {
   /// ferme, dons, œufs mis à couver.
   List<SortieOeufs> sortiesOeufs = [];
 
+  /// Le carnet : ce que chaque client doit, calculé par la BASE.
+  List<LigneCarnet> carnet = [];
+
+  /// Les versements reçus des clients.
+  List<Versement> versements = [];
+
+  /// Les commandes passées par les clients.
+  List<Commande> commandes = [];
+
   /// Le numéro du tour de lecture. Il augmente à chaque fin de
   /// rafraîchissement, et les écrans qui demandent un calcul à la base
   /// s'en servent pour savoir qu'il faut le redemander. Sans lui, la
@@ -176,6 +185,9 @@ class Etat extends ChangeNotifier {
     vaccinations = [];
     stock = StockOeufs.vide;
     sortiesOeufs = [];
+    carnet = [];
+    versements = [];
+    commandes = [];
     pointages = [];
     pointagesEnCours = [];
     monPointage = null;
@@ -301,6 +313,12 @@ class Etat extends ChangeNotifier {
           StockOeufs.vide, actuel: stock),
       lire('sorties d’œufs', () => Api.sortiesOeufs(fermeId: portee),
           <SortieOeufs>[], actuel: sortiesOeufs),
+      lire('carnet', () => Api.carnet(fermeId: portee), <LigneCarnet>[],
+          actuel: carnet),
+      lire('versements', () => Api.versements(fermeId: portee), <Versement>[],
+          actuel: versements),
+      lire('commandes', () => Api.commandes(fermeId: portee), <Commande>[],
+          actuel: commandes),
     ]);
 
     fermes = resultats[0] as List<Ferme>;
@@ -328,6 +346,9 @@ class Etat extends ChangeNotifier {
     vivants = resultats[21] as Map<String, Vivantes>;
     stock = resultats[22] as StockOeufs;
     sortiesOeufs = resultats[23] as List<SortieOeufs>;
+    carnet = resultats[24] as List<LigneCarnet>;
+    versements = resultats[25] as List<Versement>;
+    commandes = resultats[26] as List<Commande>;
 
     // Tout est tombé : c'est le réseau, pas une table absente.
     if (echouees == tentees) {
@@ -557,6 +578,43 @@ class Etat extends ChangeNotifier {
 
   List<Batiment> batimentsDe(String? fermeId) =>
       batiments.where((b) => b.fermeId == fermeId).toList();
+
+  Client? clientDe(String? id) => id == null
+      ? null
+      : clients.cast<Client?>().firstWhere((c) => c?.id == id,
+          orElse: () => null);
+
+  String nomClient(String? id) => clientDe(id)?.nom ?? 'Client';
+
+  // ── Le carnet ──────────────────────────────────────────────────────
+  /// Ce qui reste dû sur une facture, versements déduits.
+  ///
+  /// Une facture marquée payée est soldée, quoi qu'il arrive : c'est
+  /// la règle du carnet (sql/19), et l'écran doit dire la même chose
+  /// que le carnet — sinon il pousse à un geste qui fausse tout.
+  int resteDu(Vente v) {
+    if (v.paye) return 0;
+    final verse = versements
+        .where((w) => w.venteId == v.id)
+        .fold<int>(0, (s, w) => s + w.montant);
+    final reste = v.montant - verse;
+    return reste < 0 ? 0 : reste;
+  }
+
+  /// Tout l'argent que les clients doivent encore.
+  int get totalDu => carnet.fold<int>(0, (s, l) => s + l.reste);
+
+  /// Combien de clients ont une ardoise ouverte.
+  int get clientsEndettes => carnet.where((l) => l.reste > 0).length;
+
+  /// Les commandes qui attendent d'être livrées.
+  List<Commande> get commandesEnAttente =>
+      commandes.where((c) => c.attend).toList();
+
+  /// Les alvéoles promises et pas encore livrées : à rapprocher du
+  /// stock, sinon on vend deux fois les mêmes œufs.
+  int get alveolesPromises =>
+      commandesEnAttente.fold<int>(0, (s, c) => s + c.nbAlveoles);
 
   // ── Le cheptel vivant ──────────────────────────────────────────────
   /// Toutes les poules mortes depuis le comptage du fermier.

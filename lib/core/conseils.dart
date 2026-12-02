@@ -85,6 +85,11 @@ class EtatFerme {
   final int impayes;
   final int clientsQuiDoivent;
 
+  /// Alvéoles promises par des commandes pas encore livrées, et
+  /// combien de ces commandes ont dépassé leur jour de livraison.
+  final int alveolesPromises;
+  final int commandesEnRetard;
+
   const EtatFerme({
     this.joursObserves = 30,
     this.joursAvecSaisie = 0,
@@ -100,6 +105,8 @@ class EtatFerme {
     this.kilosAlimentConsommes = 0,
     this.impayes = 0,
     this.clientsQuiDoivent = 0,
+    this.alveolesPromises = 0,
+    this.commandesEnRetard = 0,
   });
 }
 
@@ -226,6 +233,38 @@ List<Conseil> conseils(EtatFerme f) {
               'pas dans la leur.',
       source: 'Les factures marquées « non payée » de vos clients.',
       urgence: Urgence.aFaire,
+    ));
+  }
+
+  // ── 4 bis. Les commandes ───────────────────────────────────────────
+  // Une commande oubliée, c'est un revendeur perdu — et il parle aux
+  // autres.
+  if (f.commandesEnRetard > 0) {
+    liste.add(Conseil(
+      cle: 'commandes_retard',
+      titre: f.commandesEnRetard == 1
+          ? 'Une commande a dépassé son jour de livraison'
+          : '${f.commandesEnRetard} commandes ont dépassé leur jour',
+      texte: 'Livrez-la, ou prévenez le client. Un revendeur qui attend '
+          'sans nouvelle va voir ailleurs, et il en parle aux autres.',
+      source: 'Les commandes en attente dont le jour de livraison est passé.',
+      urgence: Urgence.aFaire,
+    ));
+  }
+
+  // Promis contre disponible : sans ce rapprochement, on vend deux fois
+  // les mêmes œufs et on se retrouve à décevoir quelqu'un.
+  if (f.alveolesPromises > 0 && f.alveolesPromises > f.stockAlveoles) {
+    final manque = f.alveolesPromises - f.stockAlveoles;
+    liste.add(Conseil(
+      cle: 'promis_trop',
+      titre: 'Il manque ${_nb(manque)} alvéoles pour les commandes',
+      texte: '${_nb(f.alveolesPromises)} alvéoles sont promises et il y en a '
+          '${_nb(f.stockAlveoles)} en stock. Les ramassages des prochains '
+          'jours combleront peut-être l’écart — sinon, prévenez le client '
+          'avant le jour dit, pas après.',
+      source: 'Les commandes en attente et votre stock d’alvéoles.',
+      urgence: Urgence.aSurveiller,
     ));
   }
 

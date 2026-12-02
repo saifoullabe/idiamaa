@@ -783,6 +783,21 @@ class Api {
   static Future<void> majVente(String id, Map<String, dynamic> champs) =>
       _db.from('ventes').update(champs).eq('id', id);
 
+  /// Encaisser une facture : cela INSCRIT un versement du reste du,
+  /// rattache a la facture. On n ecrit plus jamais `paye` a la main —
+  /// c etait une seconde verite a cote des versements, et un client
+  /// ayant solde son ardoise voyait sa facture suivante effacee par
+  /// une avance fantome. Voir sql/19. Rend le montant encaisse.
+  static Future<int> encaisserFacture(String venteId,
+      {String moyen = 'especes'}) async {
+    final r = await _db.rpc('encaisser_facture', params: {
+      'p_vente': venteId,
+      'p_moyen': moyen,
+      'p_jour': iso(aujourdhui()),
+    });
+    return r == null ? 0 : num.parse('$r').round();
+  }
+
   // ── LE STOCK D'ALVÉOLES ────────────────────────────────────────────
   /// Le stock, recalcule par la base : ramasse moins vendu moins sorti.
   /// Rien n est range nulle part, donc rien ne peut deriver. Voir
@@ -837,6 +852,82 @@ class Api {
         'p_nombre': nombre,
         'p_jour': iso(jour),
       });
+
+  // ── LE CARNET DES CREDITS ──────────────────────────────────────────
+  /// Ce que chaque client doit, calcule par la base. Voir sql/19.
+  static Future<List<LigneCarnet>> carnet({String? fermeId}) async {
+    final r = await _db.rpc('carnet_clients', params: {'p_ferme': fermeId});
+    if (r is! List) return [];
+    return r
+        .map<LigneCarnet>(
+            (m) => LigneCarnet.depuis(m as Map<String, dynamic>))
+        .toList();
+  }
+
+  /// Le detail d un client : facture par facture, ce qui reste du.
+  static Future<List<LigneFacture>> carnetDe(String clientId) async {
+    final r = await _db
+        .rpc('carnet_client_detail', params: {'p_client': clientId});
+    if (r is! List) return [];
+    return r
+        .map<LigneFacture>(
+            (m) => LigneFacture.depuis(m as Map<String, dynamic>))
+        .toList();
+  }
+
+  static Future<List<Versement>> versements({String? fermeId}) async {
+    var q = _db.from('versements').select();
+    if (fermeId != null) q = q.eq('ferme_id', fermeId);
+    final r = await q.order('date', ascending: false).limit(1000);
+    return r.map<Versement>((m) => Versement.depuis(m)).toList();
+  }
+
+  /// Une somme apportee par le client, repartie par la BASE sur ses
+  /// factures ouvertes, la plus ancienne d abord. Fait depuis le
+  /// telephone, un reseau qui coupe au milieu aurait laisse la
+  /// repartition a moitie faite. Voir sql/19.
+  static Future<void> verser(String clientId, int montant,
+          {String moyen = 'especes', String note = ''}) =>
+      _db.rpc('verser', params: {
+        'p_client': clientId,
+        'p_montant': montant,
+        'p_moyen': moyen,
+        'p_jour': iso(aujourdhui()),
+        'p_note': note,
+      });
+
+  static Future<void> supprimerVersement(String id) =>
+      _db.from('versements').delete().eq('id', id);
+
+  // ── LES COMMANDES ──────────────────────────────────────────────────
+  static Future<List<Commande>> commandes({String? fermeId}) async {
+    var q = _db.from('commandes').select();
+    if (fermeId != null) q = q.eq('ferme_id', fermeId);
+    final r = await q.order('date', ascending: false).limit(800);
+    return r.map<Commande>((m) => Commande.depuis(m)).toList();
+  }
+
+  static Future<void> enregistrerCommande(Map<String, dynamic> champs) =>
+      _db.from('commandes').insert(champs);
+
+  static Future<void> majCommande(String id, Map<String, dynamic> champs) =>
+      _db.from('commandes').update(champs).eq('id', id);
+
+  static Future<void> supprimerCommande(String id) =>
+      _db.from('commandes').delete().eq('id', id);
+
+  /// Livrer : la facture, la recette et la sortie de stock partent
+  /// ensemble, par la meme porte que n importe quelle vente. Rend le
+  /// numero de facture.
+  static Future<String> livrerCommande(String id,
+      {bool paye = true, DateTime? jour}) async {
+    final r = await _db.rpc('livrer_commande', params: {
+      'p_commande': id,
+      'p_paye': paye,
+      'p_jour': iso(jour ?? aujourdhui()),
+    });
+    return '${r ?? ''}';
+  }
 
   // ── SANTÉ : MORTALITÉ ET VACCINS ───────────────────────────────────
   /// Une ligne par batiment et par jour. 500 lignes, c etait un mois et

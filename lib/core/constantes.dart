@@ -231,3 +231,27 @@ String libelleSortie(String m) => switch (m) {
       'couvoir' => 'Mises à couver',
       _ => 'Autre',
     };
+
+/// Comment un client règle ce qu'il doit.
+const List<String> moyensPaiement = [
+  'especes',
+  'mobile',
+  'virement',
+  'autre',
+];
+
+String libelleMoyen(String m) => switch (m) {
+      'especes' => 'Espèces',
+      'mobile' => 'Orange Money / MoMo',
+      'virement' => 'Virement bancaire',
+      _ => 'Autre',
+    };
+
+/// L'état d'une commande, du jour où elle est passée à sa livraison.
+String libelleCommande(String s) => switch (s) {
+      'attente' => 'En attente',
+      'prete' => 'Prête',
+      'livree' => 'Livrée',
+      'annulee' => 'Annulée',
+      _ => s,
+    };

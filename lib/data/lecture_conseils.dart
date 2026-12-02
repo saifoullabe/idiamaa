@@ -80,11 +80,6 @@ EtatFerme etatFerme(Etat etat, Periode periode, {String? fermeId}) {
       ventesPeriode.fold<int>(0, (s, v) => s + v.nbAlveoles);
   final montantVendu = ventesPeriode.fold<int>(0, (s, v) => s + v.montant);
 
-  // L'argent que les clients doivent encore, toutes dates confondues :
-  // une facture impayée de l'an dernier reste de l'argent à recouvrer.
-  final impayees =
-      etat.ventes.where((v) => deLaFerme(v.fermeId) && !v.paye).toList();
-
   return EtatFerme(
     joursObserves: periode.nbJours,
     joursAvecSaisie: prods.map((p) => iso(p.date ?? aujourdhui())).toSet().length,
@@ -99,7 +94,23 @@ EtatFerme etatFerme(Etat etat, Periode periode, {String? fermeId}) {
         alveolesVendues > 0 ? (montantVendu / alveolesVendues).round() : 0,
     kilosAlimentEnStock: kilosEnStock,
     kilosAlimentConsommes: kilosConsommes,
-    impayes: impayees.fold<int>(0, (s, v) => s + v.montant),
-    clientsQuiDoivent: impayees.map((v) => v.clientId).toSet().length,
+    // Le carnet déduit les versements partiels ; la somme des factures
+    // impayées, non. C'est le carnet qui dit le vrai reste dû.
+    // Bornés à la ferme regardée : chez l'administrateur, le conseil
+    // mélangeait l'argent de toutes les fermes alors que l'écran n'en
+    // montrait qu'une.
+    impayes: etat.carnet
+        .where((l) => deLaFerme(l.fermeId))
+        .fold<int>(0, (s, l) => s + l.reste),
+    clientsQuiDoivent: etat.carnet
+        .where((l) => l.reste > 0 && deLaFerme(l.fermeId))
+        .length,
+    alveolesPromises: etat.commandes
+        .where((c) => c.attend && deLaFerme(c.fermeId))
+        .fold<int>(0, (s, c) => s + c.nbAlveoles),
+    commandesEnRetard: etat.commandes
+        .where((c) =>
+            c.attend && deLaFerme(c.fermeId) && c.enRetard(aujourdhui()))
+        .length,
   );
 }

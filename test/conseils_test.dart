@@ -23,6 +23,8 @@ EtatFerme normale({
   double kilosAlimentConsommes = 0,
   int impayes = 0,
   int clientsQuiDoivent = 0,
+  int alveolesPromises = 0,
+  int commandesEnRetard = 0,
 }) =>
     EtatFerme(
       joursObserves: 30,
@@ -39,6 +41,8 @@ EtatFerme normale({
       kilosAlimentConsommes: kilosAlimentConsommes,
       impayes: impayes,
       clientsQuiDoivent: clientsQuiDoivent,
+      alveolesPromises: alveolesPromises,
+      commandesEnRetard: commandesEnRetard,
     );
 
 bool porte(List<Conseil> l, String cle) => l.any((c) => c.cle == cle);
@@ -172,6 +176,44 @@ void main() {
 
     test('se tait quand tout est payé', () {
       expect(porte(conseils(normale()), 'impayes'), isFalse);
+    });
+  });
+
+  group('Les commandes', () {
+    test('une commande en retard presse', () {
+      final l = conseils(normale(commandesEnRetard: 1));
+      expect(porte(l, 'commandes_retard'), isTrue);
+      expect(trouve(l, 'commandes_retard').urgence, Urgence.aFaire);
+      expect(trouve(l, 'commandes_retard').titre.contains('Une commande'),
+          isTrue);
+    });
+
+    test('plusieurs se disent au pluriel', () {
+      final l = conseils(normale(commandesEnRetard: 3));
+      expect(trouve(l, 'commandes_retard').titre.contains('3 commandes'),
+          isTrue);
+    });
+
+    test('rien en retard, rien à dire', () {
+      expect(porte(conseils(normale()), 'commandes_retard'), isFalse);
+    });
+
+    test('on avertit quand on a promis plus qu’on n’a', () {
+      // LE piège du commerce : vendre deux fois les mêmes œufs.
+      final l = conseils(normale(alveolesPromises: 900, stockAlveoles: 400));
+      expect(porte(l, 'promis_trop'), isTrue);
+      expect(trouve(l, 'promis_trop').titre.contains('500'), isTrue,
+          reason: 'le manque doit être chiffré');
+    });
+
+    test('rien à dire quand le stock couvre les promesses', () {
+      final l = conseils(normale(alveolesPromises: 300, stockAlveoles: 400));
+      expect(porte(l, 'promis_trop'), isFalse);
+    });
+
+    test('rien promis, aucun avertissement', () {
+      final l = conseils(normale(alveolesPromises: 0, stockAlveoles: 0));
+      expect(porte(l, 'promis_trop'), isFalse);
     });
   });
 

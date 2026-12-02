@@ -757,3 +757,141 @@ class SortieOeufs {
         motif = _txt(m['motif']),
         note = _txt(m['note']);
 }
+
+/// Une ligne du carnet : ce qu'un client doit, ce qu'il a versé.
+///
+/// Calculé par la BASE. Une facture marquée « payée » est soldée : elle
+/// sort du calcul, ses versements avec elle — sinon une facture réglée
+/// comptant puis pointée à la main aurait été déduite deux fois.
+/// Voir sql/19_idiama_carnet_commandes.sql.
+class LigneCarnet {
+  final String clientId;
+  final String fermeId;
+  final String nom;
+  final String telephone;
+
+  /// Le total des factures encore ouvertes.
+  final int facture;
+
+  /// Ce que le client a versé dessus.
+  final int verse;
+
+  /// Ce qu'il reste à payer. Jamais négatif : un éleveur ne doit pas
+  /// lire une dette en dessous de zéro.
+  final int reste;
+
+  /// Ce qu'il a versé EN TROP, le cas échéant.
+  final int avance;
+
+  final int facturesOuvertes;
+  final DateTime? derniereFacture;
+  final DateTime? dernierVersement;
+
+  LigneCarnet.depuis(Map<String, dynamic> m)
+      : clientId = _txt(m['client_id']),
+        fermeId = _txt(m['ferme_id']),
+        nom = _txt(m['nom']),
+        telephone = _txt(m['telephone']),
+        facture = _int(m['facture']),
+        verse = _int(m['verse']),
+        reste = _int(m['reste']),
+        avance = _int(m['avance']),
+        facturesOuvertes = _int(m['factures_ouvertes']),
+        derniereFacture = _date(m['derniere_facture']),
+        dernierVersement = _date(m['dernier_versement']);
+}
+
+/// Une facture du carnet d'un client, avec ce qui reste dû dessus.
+class LigneFacture {
+  final String venteId;
+  final String reference;
+  final DateTime? date;
+  final int montant;
+  final int verse;
+  final int reste;
+  final bool paye;
+
+  LigneFacture.depuis(Map<String, dynamic> m)
+      : venteId = _txt(m['vente_id']),
+        reference = _txt(m['reference']),
+        date = _date(m['date']),
+        montant = _int(m['montant']),
+        verse = _int(m['verse']),
+        reste = _int(m['reste']),
+        paye = m['paye'] == true;
+
+  bool get soldee => paye || reste <= 0;
+}
+
+/// Un versement reçu d'un client.
+class Versement {
+  final String id;
+  final String fermeId;
+  final String clientId;
+  final String? venteId;
+  final String auteurId;
+  final String roleAuteur;
+  final DateTime? date;
+  final int montant;
+  final String moyen;
+  final String note;
+
+  Versement.depuis(Map<String, dynamic> m)
+      : id = _txt(m['id']),
+        fermeId = _txt(m['ferme_id']),
+        clientId = _txt(m['client_id']),
+        venteId = m['vente_id'] as String?,
+        auteurId = _txt(m['auteur_id']),
+        roleAuteur = _txt(m['role_auteur']),
+        date = _date(m['date']),
+        montant = _int(m['montant']),
+        moyen = _txt(m['moyen']),
+        note = _txt(m['note']);
+}
+
+/// Une commande : ce qu'un client a demandé, et pour quand.
+///
+/// Tant qu'elle attend, elle ne compte nulle part — ni dans les
+/// recettes, ni dans le stock. C'est à la livraison qu'elle devient une
+/// facture.
+class Commande {
+  final String id;
+  final String fermeId;
+  final String clientId;
+  final String auteurId;
+  final String roleAuteur;
+  final String reference;
+  final DateTime? date;
+  final DateTime? dateLivraison;
+  final int nbAlveoles;
+  final int prixAlveole;
+  final int montant;
+  final String statut;
+  final String? venteId;
+  final String note;
+
+  Commande.depuis(Map<String, dynamic> m)
+      : id = _txt(m['id']),
+        fermeId = _txt(m['ferme_id']),
+        clientId = _txt(m['client_id']),
+        auteurId = _txt(m['auteur_id']),
+        roleAuteur = _txt(m['role_auteur']),
+        reference = _txt(m['reference']),
+        date = _date(m['date']),
+        dateLivraison = _date(m['date_livraison']),
+        nbAlveoles = _int(m['nb_alveoles']),
+        prixAlveole = _int(m['prix_alveole']),
+        montant = _int(m['montant']),
+        statut = _txt(m['statut']),
+        venteId = m['vente_id'] as String?,
+        note = _txt(m['note']);
+
+  bool get attend => statut == 'attente' || statut == 'prete';
+  bool get livree => statut == 'livree';
+  bool get annulee => statut == 'annulee';
+
+  /// En retard si le jour de livraison est passé et qu'elle attend
+  /// toujours.
+  bool enRetard(DateTime aujourd) =>
+      attend && dateLivraison != null && dateLivraison!.isBefore(aujourd);
+}
