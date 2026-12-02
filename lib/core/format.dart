@@ -94,3 +94,83 @@ String initiales(String nom) {
   return (mots.first.substring(0, 1) + mots.elementAt(1).substring(0, 1))
       .toUpperCase();
 }
+
+/// Une période de lecture : son nom, son premier jour, et le jour qui
+/// la suit (EXCLU, comme partout dans la base).
+///
+/// Le même objet sert à l'écran et aux appels à la base, pour que le
+/// titre affiché et les chiffres portent toujours sur les mêmes dates.
+class Periode {
+  final String cle;
+  final DateTime debut;
+
+  /// Exclu.
+  final DateTime fin;
+
+  const Periode(this.cle, this.debut, this.fin);
+
+  /// `duJour` et non `jour` : à l'intérieur de la classe, une
+  /// fabrique nommée `jour` masquait la fonction `jour(DateTime)` qui
+  /// écrit une date, et le titre sortait « Du Instance of 'Periode' ».
+  static Periode duJour([DateTime? d]) {
+    final j = jourDe(d ?? aujourdhui());
+    return Periode('jour', j, j.add(const Duration(days: 1)));
+  }
+
+  static Periode semaine([DateTime? d]) {
+    final j = jourDe(d ?? aujourdhui());
+    return Periode('semaine', j.subtract(const Duration(days: 6)),
+        j.add(const Duration(days: 1)));
+  }
+
+  static Periode mois([DateTime? d]) {
+    final j = d ?? aujourdhui();
+    return Periode('mois', DateTime(j.year, j.month),
+        DateTime(j.year, j.month + 1));
+  }
+
+  static Periode annee([DateTime? d]) {
+    final j = d ?? aujourdhui();
+    return Periode('annee', DateTime(j.year), DateTime(j.year + 1));
+  }
+
+  static Periode choisie(DateTime du, DateTime au) => Periode(
+      'choisie', jourDe(du), jourDe(au).add(const Duration(days: 1)));
+
+  /// Le dernier jour compris dans la période.
+  DateTime get dernierJour => fin.subtract(const Duration(days: 1));
+
+  /// Combien de journées la période couvre.
+  int get nbJours => fin.difference(debut).inDays;
+
+  /// Ce qu'on écrit en titre.
+  String get titre => switch (cle) {
+        'jour' => 'Aujourd’hui',
+        'semaine' => '7 derniers jours',
+        'mois' => 'Ce mois',
+        'annee' => 'Cette année',
+        _ => 'Du ${jour(debut)} au ${jour(dernierJour)}',
+      };
+
+  /// Le nom court du bouton.
+  String get bouton => switch (cle) {
+        'jour' => 'Jour',
+        'semaine' => 'Semaine',
+        'mois' => 'Mois',
+        'annee' => 'Année',
+        _ => 'Dates',
+      };
+
+  /// La même durée, juste avant : c'est à cela qu'on compare.
+  Periode get precedente {
+    if (cle == 'mois') {
+      return Periode('mois', DateTime(debut.year, debut.month - 1),
+          DateTime(debut.year, debut.month));
+    }
+    if (cle == 'annee') {
+      return Periode('annee', DateTime(debut.year - 1), DateTime(debut.year));
+    }
+    final n = nbJours;
+    return Periode(cle, debut.subtract(Duration(days: n)), debut);
+  }
+}

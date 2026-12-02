@@ -638,3 +638,122 @@ class Trajet {
         longitude = _dbl(m['longitude']),
         distance = m['distance'] == null ? null : _int(m['distance']);
 }
+
+/// Le stock d'alvéoles d'une ferme, tel que la BASE le recalcule.
+///
+/// Rien n'est rangé nulle part : le stock est recalculé depuis ce qui
+/// est déjà écrit — ramassé moins vendu moins sorti. Un stock gardé
+/// comme un nombre dérive dès qu'une facture est modifiée ou qu'une
+/// saisie est rejetée, et personne ne s'en aperçoit avant l'inventaire.
+/// Voir sql/18_idiama_stock_oeufs.sql.
+class StockOeufs {
+  /// Alvéoles ramassées et validées.
+  final int ramasse;
+
+  /// Ramassées mais pas encore validées. Elles sont PHYSIQUEMENT là :
+  /// elles comptent dans le stock, et l'écran les signale à part.
+  final int ramasseAttente;
+
+  final int vendu;
+
+  /// Casse, consommation de la ferme, dons, œufs mis à couver.
+  final int sorti;
+
+  /// Ce qu'il y a dans le magasin, attente comprise.
+  final int reste;
+
+  /// Ce qui est certain, sans l'attente.
+  final int resteValide;
+
+  const StockOeufs({
+    required this.ramasse,
+    required this.ramasseAttente,
+    required this.vendu,
+    required this.sorti,
+    required this.reste,
+    required this.resteValide,
+  });
+
+  static const vide = StockOeufs(
+    ramasse: 0,
+    ramasseAttente: 0,
+    vendu: 0,
+    sorti: 0,
+    reste: 0,
+    resteValide: 0,
+  );
+
+  StockOeufs.depuis(Map<String, dynamic> m)
+      : ramasse = _int(m['ramasse']),
+        ramasseAttente = _int(m['ramasse_attente']),
+        vendu = _int(m['vendu']),
+        sorti = _int(m['sorti']),
+        reste = _int(m['reste']),
+        resteValide = _int(m['reste_valide']);
+}
+
+/// Le mouvement du stock d'alvéoles sur une période : ce qui est entré,
+/// ce qui est sorti, et le reste au premier et au dernier jour.
+class StockOeufsPeriode {
+  final int ramasse;
+  final int ramasseAttente;
+  final int vendu;
+  final int sorti;
+  final int montantVendu;
+  final int resteDebut;
+  final int resteFin;
+
+  const StockOeufsPeriode({
+    required this.ramasse,
+    required this.ramasseAttente,
+    required this.vendu,
+    required this.sorti,
+    required this.montantVendu,
+    required this.resteDebut,
+    required this.resteFin,
+  });
+
+  static const vide = StockOeufsPeriode(
+    ramasse: 0,
+    ramasseAttente: 0,
+    vendu: 0,
+    sorti: 0,
+    montantVendu: 0,
+    resteDebut: 0,
+    resteFin: 0,
+  );
+
+  StockOeufsPeriode.depuis(Map<String, dynamic> m)
+      : ramasse = _int(m['ramasse']),
+        ramasseAttente = _int(m['ramasse_attente']),
+        vendu = _int(m['vendu']),
+        sorti = _int(m['sorti']),
+        montantVendu = _int(m['montant_vendu']),
+        resteDebut = _int(m['reste_debut']),
+        resteFin = _int(m['reste_fin']);
+
+  /// Le prix moyen auquel l'alvéole est partie sur la période.
+  int get prixMoyen => vendu > 0 ? (montantVendu / vendu).round() : 0;
+}
+
+/// Des alvéoles sorties du stock sans être vendues.
+class SortieOeufs {
+  final String id;
+  final String fermeId;
+  final String auteurId;
+  final String roleAuteur;
+  final DateTime? date;
+  final int nbAlveoles;
+  final String motif;
+  final String note;
+
+  SortieOeufs.depuis(Map<String, dynamic> m)
+      : id = _txt(m['id']),
+        fermeId = _txt(m['ferme_id']),
+        auteurId = _txt(m['auteur_id']),
+        roleAuteur = _txt(m['role_auteur']),
+        date = _date(m['date']),
+        nbAlveoles = _int(m['nb_alveoles']),
+        motif = _txt(m['motif']),
+        note = _txt(m['note']);
+}

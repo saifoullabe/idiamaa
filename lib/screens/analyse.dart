@@ -2,13 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/comparaison.dart';
+import '../core/conseils.dart';
 import '../core/constantes.dart';
 import '../core/format.dart';
 import '../core/theme.dart';
 import '../data/api.dart';
 import '../data/etat.dart';
+import '../data/lecture_conseils.dart';
 import '../models/modeles.dart';
 import '../widgets/communs.dart';
+import '../widgets/conseils_vue.dart';
 import '../widgets/graphiques.dart';
 
 /// Les chiffres qui décident si une ferme avicole gagne de l'argent.
@@ -21,7 +24,25 @@ class EcranAnalyse extends StatefulWidget {
 }
 
 class _EcranAnalyseState extends State<EcranAnalyse> {
-  int _jours = 30;
+  /// La période regardée : jour, semaine, mois, année, ou deux dates
+  /// choisies. Elle pilote TOUT l'écran — la ponte, les œufs, le stock,
+  /// les ventes, les dépenses et les recettes portent toujours sur les
+  /// mêmes dates que le titre affiché.
+  ///
+  /// On n'en garde que la CLÉ : une Periode gardée telle quelle se
+  /// figeait sur la veille après minuit, et sur le mois écoulé le 1ᵉʳ,
+  /// pendant que le titre affiché continuait d'annoncer « Aujourd'hui ».
+  String _cleP = 'mois';
+  DateTime? _du;
+  DateTime? _au;
+
+  Periode get _periode => switch (_cleP) {
+        'jour' => Periode.duJour(),
+        'semaine' => Periode.semaine(),
+        'annee' => Periode.annee(),
+        'choisie' => Periode.choisie(_du ?? aujourdhui(), _au ?? aujourdhui()),
+        _ => Periode.mois(),
+      };
   String? _ferme;
 
   // ── Les pourcentages de ponte ──────────────────────────────────────
@@ -31,9 +52,12 @@ class _EcranAnalyseState extends State<EcranAnalyse> {
   // pour l'administrateur, et il baissait tout seul avec le temps.
   // Voir sql/17_idiama_ponte.sql.
   String? _cle;
-  Ponte? _periode;
+  Ponte? _pontePeriode;
   PonteComparee? _ponte;
   Map<String, Ponte>? _parBatiment;
+  StockOeufsPeriode? _stock;
+  List<Recette>? _recettesPeriode;
+  List<Depense>? _depensesPeriode;
   Panne? _panne;
 
   /// Le numéro de la demande en cours. Une réponse d'un numéro périmé
@@ -45,18 +69,16 @@ class _EcranAnalyseState extends State<EcranAnalyse> {
   /// Redemande les chiffres dès que la période, la ferme ou les données
   /// changent. Le tour de lecture est dans la clé : sinon « Cheptel » se
   /// rafraîchissait et « Taux de ponte » restait figé sur l'ancien.
-  void _assurerPonte(String? ferme, int jours, int tour) {
-    final cle = '${ferme ?? 'tout'}|$jours|$tour';
+  void _assurerPonte(String? ferme, Periode p, int tour) {
+    final cle = '${ferme ?? 'tout'}|${iso(p.debut)}|${iso(p.fin)}|$tour';
     if (_cle == cle) return;
     _cle = cle;
-    _charger(++_demande, ferme, jours);
+    _charger(++_demande, ferme, p);
   }
 
-  Future<void> _charger(int demande, String? ferme, int jours) async {
-    final fin = aujourdhui().add(const Duration(days: 1));
-    // jours − 1 : de « aujourd'hui moins 29 » à demain exclu, cela fait
-    // bien 30 journées. Avant, « 30 jours » en comptait 31.
-    final debut = aujourdhui().subtract(Duration(days: jours - 1));
+  Future<void> _charger(int demande, String? ferme, Periode p) async {
+    final debut = p.debut;
+    final fin = p.fin;
 
     // Chaque lecture est isolée, comme partout ailleurs dans
     // l'application : un seul échec sur trois noircissait les trois
@@ -77,30 +99,38 @@ class _EcranAnalyseState extends State<EcranAnalyse> {
       lire(() => Api.ponteComparee(fermeId: ferme)),
       lire(() =>
           Api.pontePourBatiments(debut: debut, fin: fin, fermeId: ferme)),
+      lire(() =>
+          Api.stockOeufsEntre(debut: debut, fin: fin, fermeId: ferme)),
+      lire(() =>
+          Api.recettesEntre(fermeId: ferme, debut: debut, fin: fin)),
+      lire(() =>
+          Api.depensesEntre(fermeId: ferme, debut: debut, fin: fin)),
     ]);
     if (!mounted || demande != _demande) return;
     setState(() {
       // On garde ce qu'on avait quand une branche n'a rien rendu : les
       // effacer avant de tenter la lecture privait l'utilisateur des
       // seuls chiffres qu'il avait.
-      if (r[0] != null) _periode = r[0] as Ponte;
+      if (r[0] != null) _pontePeriode = r[0] as Ponte;
       if (r[1] != null) _ponte = r[1] as PonteComparee;
       if (r[2] != null) _parBatiment = r[2] as Map<String, Ponte>;
-      if (r[0] != null && r[1] != null && r[2] != null) _panne = null;
+      if (r[3] != null) _stock = r[3] as StockOeufsPeriode;
+      if (r[4] != null) _recettesPeriode = r[4] as List<Recette>;
+      if (r[5] != null) _depensesPeriode = r[5] as List<Depense>;
+      if (!r.any((x) => x == null)) _panne = null;
     });
   }
 
   @override
   Widget build(BuildContext context) {
     final etat = context.watch<Etat>();
-    // jours − 1, la même borne que _charger : sinon on divisait 31
-    // jours de dépenses par 30 jours d'œufs.
-    final depuis = aujourdhui().subtract(Duration(days: _jours - 1));
     final portee = _ferme ?? (etat.estAdmin ? null : etat.maFermeId);
-    _assurerPonte(portee, _jours, etat.tour);
+    _assurerPonte(portee, _periode, etat.tour);
 
+    // La même fenêtre que celle envoyée à la base, au jour près : sinon
+    // on divisait 31 jours de dépenses par 30 jours d'œufs.
     bool dansLaPeriode(DateTime? d) =>
-        d != null && !d.isBefore(depuis);
+        d != null && !d.isBefore(_periode.debut) && d.isBefore(_periode.fin);
     bool deLaFerme(String fermeId) => portee == null || fermeId == portee;
 
     // ── Les matières premières du calcul ──
@@ -114,7 +144,7 @@ class _EcranAnalyseState extends State<EcranAnalyse> {
             dansLaPeriode(p.date))
         .toList();
     // Le compte de la base fait foi dès qu'il est arrivé.
-    final oeufs = _periode?.oeufs ?? prods.fold<int>(0, (s, p) => s + p.oeufs);
+    final oeufs = _pontePeriode?.oeufs ?? prods.fold<int>(0, (s, p) => s + p.oeufs);
     // Des saisies existent mais ne sont pas validées : « aucune
     // production » serait faux, et le gérant chercherait la panne.
     final enAttente = etat.productions
@@ -124,7 +154,7 @@ class _EcranAnalyseState extends State<EcranAnalyse> {
             dansLaPeriode(p.date))
         .length;
 
-    final depensesPeriode = etat.depenses
+    final depensesPeriode = (_depensesPeriode ?? etat.depenses)
         .where((d) =>
             d.statut == Statut.valide &&
             deLaFerme(d.fermeId) &&
@@ -132,7 +162,7 @@ class _EcranAnalyseState extends State<EcranAnalyse> {
         .toList();
     final totalDepenses = depensesPeriode.fold<int>(0, (s, d) => s + d.montant);
 
-    final recettesPeriode = etat.recettes
+    final recettesPeriode = (_recettesPeriode ?? etat.recettes)
         .where((r) =>
             r.statut == Statut.valide &&
             deLaFerme(r.fermeId) &&
@@ -154,7 +184,7 @@ class _EcranAnalyseState extends State<EcranAnalyse> {
         .toSet()
         .length;
     // null tant que la base n'a pas répondu : on n'invente pas un taux.
-    final tauxPonte = _periode?.taux;
+    final tauxPonte = _pontePeriode?.taux;
     final coutParOeuf = oeufs > 0 ? totalDepenses / oeufs : 0.0;
     final revenuParOeuf = oeufs > 0 ? totalRecettes / oeufs : 0.0;
     final margeParOeuf = revenuParOeuf - coutParOeuf;
@@ -173,7 +203,9 @@ class _EcranAnalyseState extends State<EcranAnalyse> {
             deLaFerme(s.fermeId) && s.nom.toLowerCase().contains('aliment'))
         .fold<double>(0, (s, x) => s + x.quantite);
     final consoJour =
-        joursAvecSaisie > 0 && kilosAliment > 0 ? kilosAliment / _jours : 0.0;
+        joursAvecSaisie > 0 && kilosAliment > 0
+            ? kilosAliment / _periode.nbJours
+            : 0.0;
     final joursRestants =
         consoJour > 0 ? (stockAliment / consoJour).floor() : -1;
 
@@ -185,13 +217,28 @@ class _EcranAnalyseState extends State<EcranAnalyse> {
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
         children: [
           _filtres(context, etat),
-          const SizedBox(height: 16),
+          const SizedBox(height: 10),
+          Text(_periode.titre.toUpperCase(),
+              style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1,
+                  color: Theme.of(context).hintColor)),
+          const SizedBox(height: 10),
+
+          _titre(context, 'Ce qu’il faut faire', '🎯'),
+          ListeConseils(conseils(etatFerme(etat, _periode, fermeId: portee))),
+          const SizedBox(height: 18),
+
+          _titre(context, 'Stock d’alvéoles', '📦'),
+          _blocStock(context),
+          const SizedBox(height: 18),
 
           // On n'annonce « aucune production » qu'une fois les chiffres
           // de la base arrivés : sinon, à chaque changement de ferme,
           // tout l'écran s'effondrait sur cette phrase avant de se
           // reconstruire une seconde plus tard.
-          if (oeufs == 0 && _periode != null)
+          if (oeufs == 0 && _pontePeriode != null)
             Bloc(
                 enfant: Vide(
                     enAttente > 0
@@ -199,7 +246,7 @@ class _EcranAnalyseState extends State<EcranAnalyse> {
                             'ramassage ${enAttente > 1 ? 'attendent' : 'attend'} '
                             'la validation.\nElles ne comptent pas encore dans '
                             'les indicateurs.'
-                        : 'Aucune production sur les $_jours derniers jours.\n'
+                        : 'Aucune production — ${_periode.titre.toLowerCase()}.\n'
                             'Les indicateurs apparaîtront dès les premières '
                             'saisies.',
                     icone: enAttente > 0
@@ -213,23 +260,23 @@ class _EcranAnalyseState extends State<EcranAnalyse> {
             GrilleChiffres([
               CarteChiffre(
                   libelle: 'Taux de ponte',
-                  valeur: (_periode?.invraisemblable ?? false)
+                  valeur: (_pontePeriode?.invraisemblable ?? false)
                       ? '?'
                       : pourcent(tauxPonte),
                   complement: tauxPonte == null
                       ? (_panne != null ? 'indisponible' : 'calcul en cours')
-                      : '${_jugementPonte(tauxPonte)} · $_jours jours',
-                  couleur: (_periode?.invraisemblable ?? false)
+                      : '${_jugementPonte(tauxPonte)} · ${_periode.nbJours} j',
+                  couleur: (_pontePeriode?.invraisemblable ?? false)
                       ? Palette.orFonce
                       : _teinteTaux(tauxPonte),
                   icone: Icons.egg_rounded),
               CarteChiffre(
                   libelle: 'Œufs par poule et par jour',
-                  valeur: (_periode?.poulesJours ?? 0) > 0
-                      ? (_periode!.oeufsMesures / _periode!.poulesJours)
+                  valeur: (_pontePeriode?.poulesJours ?? 0) > 0
+                      ? (_pontePeriode!.oeufsMesures / _pontePeriode!.poulesJours)
                           .toStringAsFixed(2)
                       : '—',
-                  complement: 'moyenne sur $_jours jours',
+                  complement: 'moyenne sur ${_periode.nbJours} j',
                   couleur: Palette.bleu,
                   icone: Icons.calculate_rounded),
               CarteChiffre(
@@ -308,7 +355,7 @@ class _EcranAnalyseState extends State<EcranAnalyse> {
                     context,
                     'Aliment restant',
                     joursRestants > 60 ? 'plus de 60 jours' : '$joursRestants jours',
-                    'au rythme de consommation des $_jours derniers jours',
+                    'au rythme de consommation de la période',
                     joursRestants >= 14
                         ? Palette.vert
                         : (joursRestants >= 7
@@ -665,18 +712,132 @@ class _EcranAnalyseState extends State<EcranAnalyse> {
     );
   }
 
+  /// Deux dates au choix, quand ni le jour, ni la semaine, ni le mois,
+  /// ni l'année ne tombent juste — un arrivage, une tournée, un
+  /// trimestre.
+  Future<void> _choisirLesDates(BuildContext context) async {
+    final choix = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2020),
+      lastDate: aujourdhui(),
+      locale: const Locale('fr', 'FR'),
+      // Le dernier jour du mois en cours est dans l'avenir : passé tel
+      // quel, Flutter jette une assertion et le sélecteur ne s'ouvre
+      // jamais. On borne à aujourd'hui.
+      initialDateRange: DateTimeRange(
+          start: _periode.debut.isAfter(aujourdhui())
+              ? aujourdhui()
+              : _periode.debut,
+          end: _periode.dernierJour.isAfter(aujourdhui())
+              ? aujourdhui()
+              : _periode.dernierJour),
+      helpText: 'Du … au …',
+      saveText: 'Voir',
+    );
+    if (choix == null || !mounted) return;
+    setState(() {
+      _cleP = 'choisie';
+      _du = choix.start;
+      _au = choix.end;
+    });
+  }
+
+  /// Le stock d'alvéoles sur la période : ce qui est entré, ce qui est
+  /// sorti, et ce qui reste au premier et au dernier jour.
+  ///
+  /// Les chiffres viennent de la base, qui les recalcule depuis les
+  /// saisies — rien n'est rangé nulle part, donc rien ne peut dériver.
+  /// Voir sql/18_idiama_stock_oeufs.sql.
+  Widget _blocStock(BuildContext context) {
+    final st = _stock;
+    if (st == null) return Bloc(enfant: _attente(context));
+    return Bloc(
+      enfant: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _ligneStock(context, 'Au début de la période', st.resteDebut,
+            Palette.gris, false),
+        const Divider(height: 20),
+        _ligneStock(context, 'Ramassées', st.ramasse, Palette.vert, true),
+        if (st.ramasseAttente > 0)
+          _ligneStock(context, 'Ramassées, en attente de validation',
+              st.ramasseAttente, Palette.orFonce, true),
+        _ligneStock(context, 'Vendues', -st.vendu, Palette.bleu, true),
+        if (st.sorti > 0)
+          _ligneStock(context, 'Cassées, données, mangées', -st.sorti,
+              Palette.rouge, true),
+        const Divider(height: 20),
+        _ligneStock(context, 'Reste en stock', st.resteFin,
+            st.resteFin < 0 ? Palette.rouge : Palette.vert, false,
+            gras: true),
+        const SizedBox(height: 6),
+        Text(
+            st.vendu > 0
+                ? '${nb(st.montantVendu)} GNF facturés, soit ${nb(st.prixMoyen)} GNF l\u2019alvéole en moyenne.'
+                : 'Aucune vente sur la période.',
+            style: Theme.of(context).textTheme.bodySmall),
+        if (st.resteFin < 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Bandeau(
+              titre: 'Le stock est négatif',
+              texte:
+                  'Il est sorti plus d\u2019alvéoles qu\u2019il n\u2019en est entré. Il manque des ramassages à saisir, ou une facture porte un nombre d\u2019alvéoles trop grand.',
+              couleur: Palette.rouge,
+              icone: Icons.error_outline_rounded,
+            ),
+          ),
+      ]),
+    );
+  }
+
+  Widget _ligneStock(BuildContext context, String quoi, int combien,
+      Color couleur, bool signe,
+      {bool gras = false}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(children: [
+        Expanded(
+          child: Text(quoi,
+              style: gras
+                  ? const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)
+                  : Theme.of(context).textTheme.bodySmall),
+        ),
+        const SizedBox(width: 10),
+        Text(
+            '${signe && combien > 0 ? '+' : ''}${combien < 0 ? '\u2212' : ''}${nb(combien.abs())}',
+            style: TextStyle(
+                fontSize: gras ? 18 : 15,
+                fontWeight: FontWeight.w800,
+                color: couleur,
+                fontFeatures: const [FontFeature.tabularFigures()])),
+      ]),
+    );
+  }
   Widget _filtres(BuildContext context, Etat etat) {
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(children: [
-        for (final j in [7, 30, 90]) ...[
+        for (final p in [
+          Periode.duJour(),
+          Periode.semaine(),
+          Periode.mois(),
+          Periode.annee(),
+        ]) ...[
           ChoiceChip(
-            selected: _jours == j,
-            label: Text('$j jours'),
-            onSelected: (_) => setState(() => _jours = j),
+            selected: _cleP == p.cle,
+            label: Text(p.bouton),
+            onSelected: (_) => setState(() => _cleP = p.cle),
           ),
           const SizedBox(width: 8),
         ],
+        ChoiceChip(
+          selected: _cleP == 'choisie',
+          avatar: const Icon(Icons.date_range_outlined, size: 17),
+          label: Text(_cleP == 'choisie'
+              ? '${jour(_periode.debut)} → ${jour(_periode.dernierJour)}'
+              : 'Dates'),
+          onSelected: (_) => _choisirLesDates(context),
+        ),
+        const SizedBox(width: 8),
         if (etat.estAdmin)
           PopupMenuButton<String?>(
             onSelected: (v) => setState(() => _ferme = v),

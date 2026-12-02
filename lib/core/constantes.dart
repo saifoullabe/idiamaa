@@ -213,3 +213,21 @@ Color couleurPriorite(String p) => switch (p) {
       'normal' => const Color(0xFFEF6C00),
       _ => const Color(0xFF0277BD),
     };
+
+/// Pourquoi des alvéoles quittent le stock sans être vendues.
+/// Sans ce chemin, le stock serait faux dès le premier plateau cassé.
+const List<String> motifsSortieOeufs = [
+  'casse',
+  'consommation',
+  'don',
+  'couvoir',
+  'autre',
+];
+
+String libelleSortie(String m) => switch (m) {
+      'casse' => 'Cassées',
+      'consommation' => 'Mangées à la ferme',
+      'don' => 'Données',
+      'couvoir' => 'Mises à couver',
+      _ => 'Autre',
+    };

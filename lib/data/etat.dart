@@ -46,6 +46,14 @@ class Etat extends ChangeNotifier {
   /// le calcul local, moins exact mais mieux que zéro partout.
   Map<String, Vivantes> vivants = {};
 
+  /// Le stock d'alvéoles de la ferme, recalculé par la BASE. Voir
+  /// sql/18_idiama_stock_oeufs.sql.
+  StockOeufs stock = StockOeufs.vide;
+
+  /// Les alvéoles sorties sans être vendues : casse, consommation de la
+  /// ferme, dons, œufs mis à couver.
+  List<SortieOeufs> sortiesOeufs = [];
+
   /// Le numéro du tour de lecture. Il augmente à chaque fin de
   /// rafraîchissement, et les écrans qui demandent un calcul à la base
   /// s'en servent pour savoir qu'il faut le redemander. Sans lui, la
@@ -166,6 +174,8 @@ class Etat extends ChangeNotifier {
     sorties = [];
     mortalites = [];
     vaccinations = [];
+    stock = StockOeufs.vide;
+    sortiesOeufs = [];
     pointages = [];
     pointagesEnCours = [];
     monPointage = null;
@@ -224,7 +234,10 @@ class Etat extends ChangeNotifier {
         final t = e.toString();
         // « Table introuvable » veut dire qu'un fichier SQL n'a pas été
         // lancé : on le nomme, c'est réparable en une minute.
-        if (t.contains('PGRST205') || t.contains('does not exist')) {
+        if (t.contains('PGRST205') ||
+            t.contains('PGRST202') ||
+            t.contains('Could not find the function') ||
+            t.contains('does not exist')) {
           manquants.add(quoi);
           // La table n'existe pas : garder l'ancien contenu induirait en
           // erreur, on rend bien le repli vide.
@@ -282,6 +295,12 @@ class Etat extends ChangeNotifier {
       // dernières et croyait le cheptel plus grand qu'il n'est.
       lire('effectifs', () => Api.batimentsVivants(fermeId: portee),
           <String, Vivantes>{}, actuel: vivants),
+      // Le stock d'alvéoles : ramassé moins vendu moins sorti, calculé
+      // par la base à chaque lecture.
+      lire('stock d’œufs', () => Api.stockOeufs(fermeId: portee),
+          StockOeufs.vide, actuel: stock),
+      lire('sorties d’œufs', () => Api.sortiesOeufs(fermeId: portee),
+          <SortieOeufs>[], actuel: sortiesOeufs),
     ]);
 
     fermes = resultats[0] as List<Ferme>;
@@ -307,6 +326,8 @@ class Etat extends ChangeNotifier {
     if (profilFrais != null) moi = profilFrais;
     sorties = resultats[20] as List<SortieZone>;
     vivants = resultats[21] as Map<String, Vivantes>;
+    stock = resultats[22] as StockOeufs;
+    sortiesOeufs = resultats[23] as List<SortieOeufs>;
 
     // Tout est tombé : c'est le réseau, pas une table absente.
     if (echouees == tentees) {

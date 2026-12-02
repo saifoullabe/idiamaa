@@ -103,6 +103,12 @@ class _EcranProductionsState extends State<EcranProductions> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 110),
           children: [
+            // Seulement pour qui a une ferme : chez l'administrateur,
+            // deux fermes à +500 et −500 affichaient un 0 rassurant.
+            if (etat.maFermeId != null) ...[
+              _bandeStock(context, etat),
+              const SizedBox(height: 14),
+            ],
             _selecteurDate(context),
             const SizedBox(height: 14),
             if (bats.isEmpty)
@@ -143,6 +149,273 @@ class _EcranProductionsState extends State<EcranProductions> {
       ? b.prixAlveole
       : (etat.maFerme?.prixAlveole ?? prixAlveoleDefaut);
 
+  /// Le stock d'alvéoles de la ferme.
+  ///
+  /// Il est recalculé par la base à chaque lecture : ramassé moins
+  /// vendu moins sorti. Il n'est rangé nulle part, donc il ne peut pas
+  /// se désynchroniser du poulailler — corriger une facture ou rejeter
+  /// une saisie le met à jour tout seul.
+  Widget _bandeStock(BuildContext context, Etat etat) {
+    final st = etat.stock;
+    final negatif = st.reste < 0;
+    return Bloc(
+      bordure: negatif ? Palette.rouge : null,
+      enfant: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(Icons.inventory_2_outlined,
+              size: 19, color: negatif ? Palette.rouge : Palette.vert),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text('Stock d\u2019alvéoles',
+                style: Theme.of(context).textTheme.titleSmall),
+          ),
+          Text(nb(st.reste),
+              style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                  color: negatif ? Palette.rouge : Palette.vert,
+                  fontFeatures: const [FontFeature.tabularFigures()])),
+        ]),
+        const SizedBox(height: 4),
+        Text(
+            negatif
+                ? 'Il est sorti plus d\u2019alvéoles qu\u2019il n\u2019en est entré. '
+                    'Il manque des ramassages à saisir.'
+                : '${nb(st.reste * oeufsParAlveole)} œufs · '
+                    '${nb(st.ramasse)} ramassées, ${nb(st.vendu)} vendues'
+                    '${st.sorti > 0 ? ', ${nb(st.sorti)} sorties' : ''}',
+            style: Theme.of(context).textTheme.bodySmall),
+        // Ce qui est ramassé mais pas encore validé est PHYSIQUEMENT
+        // dans le magasin : on le compte, et on le dit.
+        if (st.ramasseAttente > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+                'dont ${nb(st.ramasseAttente)} en attente de validation',
+                style: Theme.of(context)
+                    .textTheme
+                    .bodySmall
+                    ?.copyWith(color: Palette.orFonce)),
+          ),
+        if (etat.maFermeId != null) ...[
+          const SizedBox(height: 6),
+          Wrap(spacing: 4, children: [
+            TextButton.icon(
+              style: TextButton.styleFrom(
+                  foregroundColor: Palette.orFonce,
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(0, 34),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+              onPressed: () => _declarerSortie(context, etat),
+              icon: const Icon(Icons.remove_circle_outline_rounded, size: 17),
+              label: const Text('Casse, don, consommation'),
+            ),
+            // Le rattrapage du stock de départ : c'est la vraie cause
+            // d'un stock négatif, et sans cette porte il le resterait.
+            if (etat.estGerant || etat.estAdmin)
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                    foregroundColor: Palette.bleu,
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(0, 34),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                onPressed: () => _stockDeDepart(context, etat),
+                icon: const Icon(Icons.inventory_outlined, size: 17),
+                label: const Text('Stock de départ'),
+              ),
+          ]),
+        ],
+        // Ce qui est déjà sorti, pour qu'une faute de frappe puisse
+        // être reprise : sans cette liste, elle était définitive.
+        if (_sortiesDuJour(etat).isNotEmpty) ...[
+          const Divider(height: 18),
+          for (final so in _sortiesDuJour(etat))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(children: [
+                Expanded(
+                  child: Text(
+                      '${nb(so.nbAlveoles)} alvéoles · '
+                      '${libelleSortie(so.motif)} · '
+                      '${etat.nomPersonne(so.auteurId)}',
+                      style: Theme.of(context).textTheme.bodySmall),
+                ),
+                if (etat.estGerant || etat.estAdmin)
+                  InkWell(
+                    onTap: () => _retirerSortie(context, etat, so),
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(Icons.close_rounded,
+                          size: 16, color: Theme.of(context).hintColor),
+                    ),
+                  ),
+              ]),
+            ),
+        ],
+      ]),
+    );
+  }
+
+  /// Les sorties déclarées pour la journée affichée.
+  List<SortieOeufs> _sortiesDuJour(Etat etat) => etat.sortiesOeufs
+      .where((s) => s.date != null && iso(s.date!) == iso(_date))
+      .toList();
+
+  Future<void> _retirerSortie(
+      BuildContext context, Etat etat, SortieOeufs so) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Retirer cette sortie ?'),
+        content: Text(
+            '${nb(so.nbAlveoles)} alvéoles — ${libelleSortie(so.motif)}, le '
+            '${jour(so.date)}. Le stock remontera d’autant.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(d, false),
+              child: const Text('Annuler')),
+          FilledButton(
+              onPressed: () => Navigator.pop(d, true),
+              child: const Text('Retirer')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final erreur =
+        await etat.agir(() => Api.supprimerSortieOeufs(so.id));
+    if (!context.mounted) return;
+    message(context, erreur ?? 'Sortie retirée', erreur: erreur != null);
+  }
+
+  /// Les alvéoles déjà en magasin le jour de l'installation.
+  ///
+  /// C'est la vraie cause d'un stock négatif : la ferme avait du stock
+  /// avant l'application, et aucun ramassage ne le porte. Sans cette
+  /// porte, le seul rattrapage aurait été d'inventer de faux
+  /// ramassages — ce qui aurait faussé le pourcentage de ponte.
+  Future<void> _stockDeDepart(BuildContext context, Etat etat) async {
+    final ferme = etat.maFerme;
+    if (ferme == null) {
+      message(context, 'Choisissez d’abord une ferme.', erreur: true);
+      return;
+    }
+    final champ = TextEditingController();
+    final choix = await showDialog<int>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Stock de départ'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(
+              'Combien d’alvéoles aviez-vous déjà en magasin avant de tenir '
+              'le compte dans l’application ? Ce nombre entre une fois pour '
+              'toutes dans le stock, à la date d’aujourd’hui.',
+              style: Theme.of(d).textTheme.bodySmall),
+          const SizedBox(height: 14),
+          TextField(
+            controller: champ,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+                labelText: 'Alvéoles en magasin', isDense: true),
+          ),
+        ]),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(d),
+              child: const Text('Annuler')),
+          FilledButton(
+            onPressed: () =>
+                Navigator.pop(d, int.tryParse(champ.text.trim()) ?? -1),
+            child: const Text('Enregistrer'),
+          ),
+        ],
+      ),
+    );
+    champ.dispose();
+    if (choix == null) return;
+    if (choix < 0) {
+      if (!context.mounted) return;
+      message(context, 'Indiquez un nombre d’alvéoles.', erreur: true);
+      return;
+    }
+    final erreur = await etat.agir(
+        () => Api.poserStockDepart(ferme.id, choix, aujourdhui()));
+    if (!context.mounted) return;
+    message(context, erreur ?? '${nb(choix)} alvéoles de départ enregistrées',
+        erreur: erreur != null);
+  }
+
+  /// Des alvéoles qui quittent le stock sans être vendues.
+  ///
+  /// Sans ce chemin, le stock serait faux dès le premier plateau cassé,
+  /// et le gérant cesserait de le regarder.
+  Future<void> _declarerSortie(BuildContext context, Etat etat) async {
+    final champ = TextEditingController();
+    var motif = motifsSortieOeufs.first;
+    final choix = await showDialog<int>(
+      context: context,
+      builder: (d) => StatefulBuilder(
+        builder: (d2, redessiner) => AlertDialog(
+          title: Text('Alvéoles sorties du stock — ${jour(_date)}'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(
+                'Des alvéoles qui ne sont pas vendues : cassées, mangées à '
+                'la ferme, données, ou mises à couver. Le stock en tiendra '
+                'compte.',
+                style: Theme.of(d2).textTheme.bodySmall),
+            const SizedBox(height: 14),
+            TextField(
+              controller: champ,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                  labelText: 'Nombre d\u2019alvéoles', isDense: true),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: motif,
+              isExpanded: true,
+              decoration:
+                  const InputDecoration(labelText: 'Motif', isDense: true),
+              items: [
+                for (final m in motifsSortieOeufs)
+                  DropdownMenuItem(value: m, child: Text(libelleSortie(m))),
+              ],
+              onChanged: (v) => redessiner(() => motif = v ?? motif),
+            ),
+          ]),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(d2),
+                child: const Text('Annuler')),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.pop(d2, int.tryParse(champ.text.trim()) ?? 0),
+              child: const Text('Enregistrer'),
+            ),
+          ],
+        ),
+      ),
+    );
+    champ.dispose();
+    if (choix == null) return;
+    if (choix <= 0) {
+      if (!context.mounted) return;
+      message(context, 'Indiquez un nombre d\u2019alvéoles.', erreur: true);
+      return;
+    }
+    final erreur = await etat.agir(() => Api.enregistrerSortieOeufs({
+          'ferme_id': etat.maFermeId,
+          'auteur_id': etat.moi!.id,
+          'role_auteur': etat.role,
+          'date': iso(_date),
+          'nb_alveoles': choix,
+          'motif': motif,
+        }));
+    if (!context.mounted) return;
+    message(context, erreur ?? '${nb(choix)} alvéoles sorties du stock',
+        erreur: erreur != null);
+  }
   Widget _selecteurDate(BuildContext context) {
     return Bloc(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),

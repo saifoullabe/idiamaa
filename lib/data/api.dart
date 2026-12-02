@@ -783,6 +783,61 @@ class Api {
   static Future<void> majVente(String id, Map<String, dynamic> champs) =>
       _db.from('ventes').update(champs).eq('id', id);
 
+  // ── LE STOCK D'ALVÉOLES ────────────────────────────────────────────
+  /// Le stock, recalcule par la base : ramasse moins vendu moins sorti.
+  /// Rien n est range nulle part, donc rien ne peut deriver. Voir
+  /// sql/18_idiama_stock_oeufs.sql.
+  static Future<StockOeufs> stockOeufs({String? fermeId, DateTime? jour}) async {
+    final r = await _db.rpc('stock_oeufs', params: {
+      'p_ferme': fermeId,
+      'p_jour': iso(jour ?? aujourdhui()),
+    });
+    if (r is! List || r.isEmpty) return StockOeufs.vide;
+    return StockOeufs.depuis(r.first as Map<String, dynamic>);
+  }
+
+  /// Ce qui est entre et sorti sur une periode, et le reste au premier
+  /// et au dernier jour. [fin] est EXCLUE.
+  static Future<StockOeufsPeriode> stockOeufsEntre({
+    required DateTime debut,
+    required DateTime fin,
+    String? fermeId,
+  }) async {
+    final r = await _db.rpc('stock_oeufs_entre', params: {
+      'p_debut': iso(debut),
+      'p_fin': iso(fin),
+      'p_ferme': fermeId,
+    });
+    if (r is! List || r.isEmpty) return StockOeufsPeriode.vide;
+    return StockOeufsPeriode.depuis(r.first as Map<String, dynamic>);
+  }
+
+  /// Les alveoles sorties du stock sans etre vendues : casse,
+  /// consommation de la ferme, dons, oeufs mis a couver.
+  static Future<List<SortieOeufs>> sortiesOeufs({String? fermeId}) async {
+    var q = _db.from('sorties_oeufs').select();
+    if (fermeId != null) q = q.eq('ferme_id', fermeId);
+    final r = await q.order('date', ascending: false).limit(400);
+    return r.map<SortieOeufs>((m) => SortieOeufs.depuis(m)).toList();
+  }
+
+  static Future<void> enregistrerSortieOeufs(Map<String, dynamic> champs) =>
+      _db.from('sorties_oeufs').insert(champs);
+
+  static Future<void> supprimerSortieOeufs(String id) =>
+      _db.from('sorties_oeufs').delete().eq('id', id);
+
+  /// Les alveoles deja en magasin le jour de l installation.
+  /// Sans ce nombre, le stock d une ferme qui avait du stock avant
+  /// l application reste negatif pour toujours.
+  static Future<void> poserStockDepart(
+          String fermeId, int nombre, DateTime jour) =>
+      _db.rpc('poser_stock_depart', params: {
+        'p_ferme': fermeId,
+        'p_nombre': nombre,
+        'p_jour': iso(jour),
+      });
+
   // ── SANTÉ : MORTALITÉ ET VACCINS ───────────────────────────────────
   /// Une ligne par batiment et par jour. 500 lignes, c etait un mois et
   /// demi pour une dizaine de batiments : les « morts aujourd hui » de
