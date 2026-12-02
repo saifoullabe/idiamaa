@@ -128,7 +128,7 @@ begin
     raise exception 'Cette facture n''est pas celle de ce client.';
   end if;
   return new;
-end $;
+end $$;
 
 drop trigger if exists trg_versement on public.versements;
 create trigger trg_versement
@@ -243,7 +243,7 @@ create or replace function public.encaisser_facture(
   p_moyen text default 'especes',
   p_jour  date default current_date)
 returns bigint language plpgsql security definer
-set search_path = public as $
+set search_path = public as $$
 declare
   v     public.ventes%rowtype;
   deja  bigint;
@@ -276,7 +276,7 @@ begin
           coalesce(p_moyen, 'especes'), 'Solde de la facture ' || v.reference);
 
   return reste;
-end $;
+end $$;
 
 revoke all on function public.encaisser_facture(uuid, text, date) from public, anon;
 grant execute on function public.encaisser_facture(uuid, text, date) to authenticated;
@@ -300,7 +300,7 @@ create or replace function public.verser(
   p_jour    date default current_date,
   p_note    text default '')
 returns bigint language plpgsql security definer
-set search_path = public as $
+set search_path = public as $$
 declare
   cli   public.clients%rowtype;
   r     record;
@@ -357,7 +357,7 @@ begin
   end if;
 
   return p_montant;
-end $;
+end $$;
 
 revoke all on function public.verser(uuid, bigint, text, date, text) from public, anon;
 grant execute on function public.verser(uuid, bigint, text, date, text) to authenticated;
