@@ -239,6 +239,8 @@ class CarteFerme extends StatelessWidget {
                   () => formulaireAttribution(context, ferme)),
               _bouton(context, Icons.edit_rounded, 'Modifier', Palette.gris,
                   () => formulaireFerme(context, ferme: ferme)),
+              _bouton(context, Icons.inventory_outlined, 'Stock de départ',
+                  Palette.vertMoyen, () => _stockDepart(context, ferme)),
               _bouton(context, Icons.sell_rounded, 'Prix alvéole', Palette.or,
                   () => _changerPrix(context, ferme)),
               _bouton(
@@ -322,6 +324,33 @@ class CarteFerme extends StatelessWidget {
         icon: Icon(icone, size: 17),
         label: Text(texte, style: const TextStyle(fontSize: 12)),
       );
+
+  /// Les alvéoles déjà en magasin avant l'application.
+  ///
+  /// L'administrateur n'a pas l'onglet Production, où le gérant pose
+  /// ce chiffre : sans ce bouton, il ne pouvait pas rattraper le stock
+  /// d'une ferme, et celui-ci restait négatif pour toujours.
+  Future<void> _stockDepart(BuildContext context, Ferme f) async {
+    final combien = await demanderNombre(
+      context,
+      titre: 'Stock de départ',
+      sousTitre: '${f.nom} — combien d’alvéoles étaient déjà en magasin '
+          'avant que vous teniez le compte ici ? Ce nombre entre une fois '
+          'pour toutes dans le stock, à la date d’aujourd’hui.',
+      valeurInitiale: '0',
+      suffixe: 'alvéoles',
+      icone: Icons.inventory_outlined,
+      couleur: Palette.vertMoyen,
+    );
+    if (combien == null || combien < 0 || !context.mounted) return;
+    final e = await context.read<Etat>().agir(() =>
+        Api.poserStockDepart(f.id, combien.round(), aujourdhui()));
+    if (context.mounted) {
+      message(context,
+          e ?? '${nb(combien.round())} alvéoles de départ enregistrées',
+          erreur: e != null);
+    }
+  }
 
   Future<void> _changerPrix(BuildContext context, Ferme f) async {
     final prix = await demanderNombre(
